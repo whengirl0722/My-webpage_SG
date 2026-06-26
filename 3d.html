@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>가압경수형(PWR) 원자로 3D 탐험기</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js 및 OrbitControls 로드 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <style>
+        /* 기본 UI 스타일 */
+        body { margin: 0; overflow-x: hidden; }
+        
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            min-height: 500px;
+            cursor: grab;
+        }
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+        #canvas-container.pointer {
+            cursor: pointer;
+        }
+
+        /* 우라늄 펠렛 CSS 사진 효과 */
+        .pellet-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            border: 1px solid rgba(255,255,255,0.2);
+            box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        .pellet {
+            width: 40px;
+            height: 40px;
+            border-radius: 4px;
+            background: linear-gradient(135deg, #fcd34d 0%, #d97706 50%, #78350f 100%);
+            box-shadow: inset 2px 2px 5px rgba(255,255,255,0.5), 0 0 15px rgba(245, 158, 11, 0.8);
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .pellet::after {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.8) 0%, transparent 60%);
+        }
+
+        /* 커스텀 레인지 슬라이더 스타일 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: #ef4444;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 0 10px rgba(239, 68, 68, 0.8);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            cursor: pointer;
+            background: #4b5563;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white min-h-screen flex items-center justify-center p-4 lg:p-8 font-sans">
+
+    <div class="max-w-7xl w-full mx-auto">
+        <!-- 헤더 -->
+        <header class="text-center mb-6">
+            <h1 class="text-3xl lg:text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-amber-400">
+                가압경수형(PWR) 원자로 3D 탐험기
+            </h1>
+            <p class="text-slate-400 mt-2">마우스로 드래그하여 3D로 회전시키고, 부품을 클릭하여 상호작용해보세요.</p>
+        </header>
+
+        <!-- 메인 콘텐츠 컨테이너 -->
+        <div class="flex flex-col lg:flex-row gap-8 items-stretch h-full">
+            
+            <!-- 좌측: 3D 캔버스 영역 -->
+            <div class="flex-1 bg-slate-800/50 rounded-2xl p-2 shadow-2xl border border-slate-700 relative overflow-hidden flex flex-col">
+                <!-- 상태 표시 대시보드 오버레이 -->
+                <div class="absolute top-6 left-6 bg-slate-900/80 p-4 rounded-xl border border-slate-600 backdrop-blur-sm z-10 shadow-2xl pointer-events-none">
+                    <p class="text-xs text-slate-400 mb-1 font-bold">현재 원자로 총 출력</p>
+                    <div class="flex items-end gap-2">
+                        <span id="dashboard-power" class="text-4xl font-black text-red-500 drop-shadow-[0_0_10px_rgba(239,68,68,0.8)]">100%</span>
+                    </div>
+                    <div class="mt-2 text-xs text-slate-500">
+                        제어봉: <span id="dash-rod">100</span>% | 붕산: <span id="dash-boric">0</span>ppm
+                    </div>
+                </div>
+                
+                <div class="absolute bottom-6 left-6 bg-slate-900/60 p-2 rounded text-xs text-slate-300 pointer-events-none z-10 backdrop-blur">
+                    💡 드래그: 카메라 회전 | 스크롤: 줌 | 클릭: 부품 탐색
+                </div>
+
+                <!-- 3D 씬 컨테이너 -->
+                <div id="canvas-container" class="rounded-xl overflow-hidden w-full h-[500px] lg:h-[600px]"></div>
+            </div>
+
+            <!-- 우측: 정보 패널 -->
+            <div class="lg:w-[450px] w-full bg-slate-800 rounded-2xl p-6 shadow-2xl border border-slate-700 flex flex-col min-h-[500px]">
+                <div id="info-panel" class="flex-1 flex flex-col justify-center h-full transition-opacity duration-300">
+                    <!-- 기본 상태 내용 -->
+                    <div class="text-center space-y-4">
+                        <div class="w-20 h-20 mx-auto bg-blue-500/20 rounded-full flex items-center justify-center animate-bounce">
+                            <svg class="w-10 h-10 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
+                        </div>
+                        <h2 class="text-2xl font-bold text-white">3D 탐험 준비 완료</h2>
+                        <p class="text-slate-400 leading-relaxed text-sm">
+                            화면 속의 <span class="text-amber-400 font-semibold">핵연료(중앙 기둥)</span>, 
+                            <span class="text-slate-300 font-semibold">제어봉(상단 회색 핀)</span>, 
+                            또는 <span class="text-blue-400 font-semibold">냉각재(투명한 외벽)</span>를 클릭하여 제어 시스템을 활성화하세요.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3D 로직 스크립트 -->
+    <script>
+        // 전역 상태 변수
+        let controlRodValue = 100; // 100: 완전 인출, 0: 완전 삽입
+        let boricAcidValue = 0;    // 0: 붕산 없음, 100: 최대 억제
+        let currentPower = 100;
+
+        // Three.js 전역 객체
+        let scene, camera, renderer, controls;
+        let fuelGroup, rodGroup, vesselMesh;
+        let coreLight;
+        let coolantParticles = [];
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        // DOM 요소
+        const container = document.getElementById('canvas-container');
+        const infoPanel = document.getElementById('info-panel');
+        const dashPower = document.getElementById('dashboard-power');
+        const dashRod = document.getElementById('dash-rod');
+        const dashBoric = document.getElementById('dash-boric');
+
+        // 패널 콘텐츠 템플릿
+        const templates = {
+            fuel: `
+                <div class="space-y-6 animate-[fadeIn_0.5s_ease-out]">
+                    <div class="flex items-center gap-3">
+                        <div class="w-3 h-8 bg-amber-500 rounded-sm"></div>
+                        <h2 class="text-2xl font-bold text-amber-400">핵연료 집합체</h2>
+                    </div>
+                    <div class="bg-slate-900/80 p-5 rounded-xl border border-slate-700 shadow-inner">
+                        <p class="text-lg font-semibold text-white mb-2">[ 3D 노심 (Core) ]</p>
+                        <p class="text-slate-300 text-sm leading-relaxed">
+                            우라늄 펠렛이 들어있는 연료봉들의 다발입니다. 
+                            중앙에서 일어나는 강력한 핵분열 반응으로 인해 막대한 열이 발생하며, 3D 모델에서 붉게 빛나는 중심부가 바로 에너지가 생성되는 곳입니다.
+                        </p>
+                    </div>
+                    <div class="mt-4 flex flex-col items-center bg-slate-900/50 p-4 rounded-xl">
+                        <p class="text-xs text-slate-400 mb-3">우라늄 펠렛 (가상 시각화)</p>
+                        <div class="pellet-container">
+                            <div class="pellet"></div><div class="pellet"></div><div class="pellet"></div>
+                        </div>
+                    </div>
+                </div>
+            `,
+            controlRod: `
+                <div class="space-y-6 animate-[fadeIn_0.5s_ease-out]">
+                    <div class="flex items-center gap-3">
+                        <div class="w-3 h-8 bg-slate-400 rounded-sm"></div>
+                        <h2 class="text-2xl font-bold text-slate-300">제어봉 제어 시스템</h2>
+                    </div>
+                    <div class="bg-slate-900/80 p-5 rounded-xl border border-slate-700">
+                        <p class="text-slate-300 text-sm leading-relaxed mb-6">
+                            제어봉을 핵연료 사이로 삽입하면 중성자를 흡수하여 연쇄반응을 억제합니다. 
+                            슬라이더를 조절하여 3D 모델의 제어봉이 어떻게 움직이는지 관찰하세요.
+                        </p>
+                        <div class="p-5 bg-slate-800 rounded-lg border border-slate-600 shadow-inner">
+                            <div class="flex justify-between text-sm text-slate-400 mb-3 font-semibold">
+                                <span class="text-blue-400">삽입 (↓)</span>
+                                <span id="rod-percentage" class="text-white text-lg font-bold mx-2">100%</span>
+                                <span class="text-red-400">인출 (↑)</span>
+                            </div>
+                            <input type="range" id="rod-slider" min="0" max="100" value="100">
+                        </div>
+                    </div>
+                </div>
+            `,
+            coolant: `
+                <div class="space-y-6 animate-[fadeIn_0.5s_ease-out]">
+                    <div class="flex items-center gap-3">
+                        <div class="w-3 h-8 bg-blue-500 rounded-sm"></div>
+                        <h2 class="text-2xl font-bold text-blue-400">냉각재 및 붕산 제어</h2>
+                    </div>
+                    <div class="bg-slate-900/80 p-5 rounded-xl border border-slate-700">
+                        <p class="text-slate-300 text-sm leading-relaxed mb-6">
+                            입자(Particle)의 흐름은 냉각재가 원자로 외벽(하강부)을 타고 내려와 노심(상승부)을 거치며 뜨거워지는 과정을 보여줍니다. 
+                            <strong>붕산 농도</strong>를 조절하여 출력과 냉각재 흐름 속도의 변화를 확인하세요.
+                        </p>
+                        <div class="p-5 bg-slate-800 rounded-lg border border-slate-600 shadow-inner">
+                            <div class="flex justify-between text-sm text-slate-400 mb-3 font-semibold">
+                                <span class="text-slate-400">0 ppm</span>
+                                <span id="boric-percentage" class="text-white text-lg font-bold mx-2">0 ppm</span>
+                                <span class="text-emerald-400">고농도</span>
+                            </div>
+                            <input type="range" id="boric-slider" min="0" max="100" value="0">
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        // --- Three.js 초기화 및 씬 구성 ---
+        function initThreeJS() {
+            // 씬, 카메라, 렌더러 설정
+            scene = new THREE.Scene();
+            
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+            camera.position.set(12, 8, 15); // 약간 위쪽/대각선 뷰
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            // 컨트롤 설정
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI / 2 + 0.2; // 너무 아래로 내려가지 않게
+            controls.minDistance = 5;
+            controls.maxDistance = 30;
+
+            // 조명 설정
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.6);
+            directionalLight.position.set(10, 20, 10);
+            scene.add(directionalLight);
+
+            // 노심 중앙의 열을 나타내는 PointLight (출력에 따라 색상/밝기 변경)
+            coreLight = new THREE.PointLight(0xef4444, 2, 15);
+            coreLight.position.set(0, -2, 0);
+            scene.add(coreLight);
+
+            buildReactorModel();
+            buildCoolantParticles();
+
+            // 리사이즈 이벤트
+            window.addEventListener('resize', onWindowResize);
+            // 마우스 이벤트 (Raycasting)
+            container.addEventListener('mousemove', onMouseMove);
+            container.addEventListener('click', onClick);
+
+            // 애니메이션 루프 시작
+            animate();
+        }
+
+        // --- 3D 모델 제작 ---
+        function buildReactorModel() {
+            // 1. 원자로 압력 용기 (반투명한 실린더)
+            const vesselGeo = new THREE.CylinderGeometry(4.5, 4.5, 14, 32);
+            const vesselMat = new THREE.MeshPhysicalMaterial({
+                color: 0x3b82f6,
+                transparent: true,
+                opacity: 0.15,
+                roughness: 0.1,
+                transmission: 0.9,
+                thickness: 0.5,
+                side: THREE.DoubleSide
+            });
+            vesselMesh = new THREE.Mesh(vesselGeo, vesselMat);
+            vesselMesh.userData = { type: 'coolant' }; // 상호작용 식별용
+            scene.add(vesselMesh);
+
+            // 용기 바닥과 뚜껑 (장식용)
+            const capGeo = new THREE.SphereGeometry(4.5, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+            const capMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.6, roughness: 0.4 });
+            const topCap = new THREE.Mesh(capGeo, capMat);
+            topCap.position.y = 7;
+            vesselMesh.add(topCap);
+            const bottomCap = new THREE.Mesh(capGeo, capMat);
+            bottomCap.rotation.x = Math.PI;
+            bottomCap.position.y = -7;
+            vesselMesh.add(bottomCap);
+
+            // 2. 핵연료 집합체 (Core)
+            fuelGroup = new THREE.Group();
+            fuelGroup.position.y = -3;
+            fuelGroup.userData = { type: 'fuel' };
+
+            const fuelGeo = new THREE.BoxGeometry(0.8, 6, 0.8);
+            const fuelMat = new THREE.MeshStandardMaterial({ 
+                color: 0xf59e0b, 
+                emissive: 0x92400e,
+                emissiveIntensity: 0.5
+            });
+
+            // 3x3 격자로 핵연료 기둥 배치
+            const spacing = 1.1;
+            for (let x = -1; x <= 1; x++) {
+                for (let z = -1; z <= 1; z++) {
+                    const fuelCol = new THREE.Mesh(fuelGeo, fuelMat);
+                    fuelCol.position.set(x * spacing, 0, z * spacing);
+                    fuelGroup.add(fuelCol);
+                }
+            }
+            // 광선을 맞추기 쉬운 보이지 않는 히트박스 추가
+            const fuelHitBox = new THREE.Mesh(new THREE.BoxGeometry(3.5, 6.5, 3.5), new THREE.MeshBasicMaterial({visible: false}));
+            fuelGroup.add(fuelHitBox);
+            scene.add(fuelGroup);
+
+            // 3. 제어봉 시스템 (Control Rods)
+            rodGroup = new THREE.Group();
+            // 기본 인출 위치 (완전 인출 시 핵연료 위쪽)
+            rodGroup.position.y = 4;
+            rodGroup.userData = { type: 'rod' };
+
+            const rodGeo = new THREE.CylinderGeometry(0.15, 0.15, 7, 16);
+            const rodMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.2 });
+
+            for (let x = -1; x <= 1; x++) {
+                for (let z = -1; z <= 1; z++) {
+                    const rod = new THREE.Mesh(rodGeo, rodMat);
+                    rod.position.set(x * spacing, 0, z * spacing);
+                    rodGroup.add(rod);
+                }
+            }
+            // 구동축 결합부 (상단 판)
+            const spiderGeo = new THREE.CylinderGeometry(2, 2, 0.2, 16);
+            const spider = new THREE.Mesh(spiderGeo, rodMat);
+            spider.position.y = 3.5;
+            rodGroup.add(spider);
+            
+            // 상단 구동 축
+            const driveShaftGeo = new THREE.CylinderGeometry(0.3, 0.3, 5, 16);
+            const driveShaft = new THREE.Mesh(driveShaftGeo, rodMat);
+            driveShaft.position.y = 6;
+            rodGroup.add(driveShaft);
+
+            const rodHitBox = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 7, 16), new THREE.MeshBasicMaterial({visible: false}));
+            rodGroup.add(rodHitBox);
+            scene.add(rodGroup);
+        }
+
+        // --- 냉각재 입자 시스템 제작 ---
+        function buildCoolantParticles() {
+            const particleGeo = new THREE.SphereGeometry(0.15, 8, 8);
+            const numParticles = 80;
+
+            for (let i = 0; i < numParticles; i++) {
+                // 입자 재질 (개별 색상 제어를 위해 각각 생성)
+                const pMat = new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.8 });
+                const particle = new THREE.Mesh(particleGeo, pMat);
+                
+                // 초기 상태 설정
+                // state: 'down' (외벽 하강), 'up' (노심 상승)
+                const isDown = Math.random() > 0.5;
+                const angle = Math.random() * Math.PI * 2;
+                const height = (Math.random() - 0.5) * 12;
+                
+                particle.userData = {
+                    state: isDown ? 'down' : 'up',
+                    angle: angle,
+                    baseSpeed: 0.05 + Math.random() * 0.03
+                };
+
+                if (isDown) {
+                    // 외벽(Downcomer) 반경 설정
+                    const radius = 3.5 + Math.random() * 0.5;
+                    particle.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+                } else {
+                    // 내부 노심(Core) 반경 설정
+                    const radius = Math.random() * 2.0;
+                    particle.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+                }
+
+                coolantParticles.push(particle);
+                scene.add(particle);
+            }
+        }
+
+        // --- 물리 및 출력 계산 로직 ---
+        function calculatePower() {
+            let power = controlRodValue - (boricAcidValue * 0.4);
+            return Math.max(0, Math.round(power));
+        }
+
+        function updateReactorState() {
+            currentPower = calculatePower();
+            
+            // 1. 제어봉 3D Y 위치 업데이트
+            // 100%(인출) -> Y = 4 (핵연료 위)
+            // 0%(삽입) -> Y = -2 (핵연료 내부로 완전히 들어감)
+            const targetY = -2 + (controlRodValue / 100) * 6;
+            rodGroup.position.y = targetY;
+
+            // 2. 조명(열) 업데이트
+            const intensity = 0.5 + (currentPower / 100) * 3;
+            coreLight.intensity = intensity;
+            
+            // 핵연료 자체 발광 업데이트
+            fuelGroup.children.forEach(child => {
+                if(child.material && child.material.emissiveIntensity !== undefined) {
+                    child.material.emissiveIntensity = 0.2 + (currentPower/100) * 0.8;
+                }
+            });
+
+            // 3. 대시보드 UI 업데이트
+            dashPower.innerText = `${currentPower}%`;
+            dashRod.innerText = controlRodValue;
+            dashBoric.innerText = boricAcidValue;
+
+            if(currentPower < 30) {
+                dashPower.className = "text-4xl font-black text-blue-400 drop-shadow-[0_0_10px_rgba(96,165,250,0.8)]";
+                coreLight.color.setHex(0x3b82f6); // 저출력은 푸른빛
+            } else if(currentPower < 70) {
+                dashPower.className = "text-4xl font-black text-amber-400 drop-shadow-[0_0_10px_rgba(251,191,36,0.8)]";
+                coreLight.color.setHex(0xf59e0b); 
+            } else {
+                dashPower.className = "text-4xl font-black text-red-500 drop-shadow-[0_0_15px_rgba(239,68,68,1)]";
+                coreLight.color.setHex(0xef4444);
+            }
+
+            // 개별 패널 UI 업데이트
+            const elRod = document.getElementById('rod-percentage');
+            if(elRod) elRod.innerText = `${controlRodValue}%`;
+            const elBoric = document.getElementById('boric-percentage');
+            if(elBoric) elBoric.innerText = `${boricAcidValue} ppm`;
+        }
+
+        // --- 상호작용 및 이벤트 처리 ---
+        function onWindowResize() {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        function getIntersectedObject(e) {
+            const rect = container.getBoundingClientRect();
+            mouse.x = ((e.clientX - rect.left) / container.clientWidth) * 2 - 1;
+            mouse.y = -((e.clientY - rect.top) / container.clientHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            // intersecObjects에 그룹의 자식들까지 검사
+            const intersects = raycaster.intersectObjects([fuelGroup, rodGroup, vesselMesh], true);
+            
+            if (intersects.length > 0) {
+                // 부모 Group의 userData 확인
+                let object = intersects[0].object;
+                while(object.parent && !object.userData.type) {
+                    object = object.parent;
+                }
+                return object.userData.type ? object.userData.type : null;
+            }
+            return null;
+        }
+
+        function onMouseMove(e) {
+            const type = getIntersectedObject(e);
+            if (type) {
+                container.classList.add('pointer');
+            } else {
+                container.classList.remove('pointer');
+            }
+        }
+
+        function onClick(e) {
+            const type = getIntersectedObject(e);
+            if (!type) return;
+
+            infoPanel.style.opacity = '0';
+            setTimeout(() => {
+                if (type === 'fuel') {
+                    infoPanel.innerHTML = templates.fuel;
+                } else if (type === 'rod') {
+                    infoPanel.innerHTML = templates.controlRod;
+                    // 슬라이더 이벤트 바인딩
+                    setTimeout(() => {
+                        const slider = document.getElementById('rod-slider');
+                        slider.value = controlRodValue;
+                        slider.addEventListener('input', (ev) => {
+                            controlRodValue = parseInt(ev.target.value);
+                            updateReactorState();
+                        });
+                    }, 50);
+                } else if (type === 'coolant') {
+                    infoPanel.innerHTML = templates.coolant;
+                    setTimeout(() => {
+                        const slider = document.getElementById('boric-slider');
+                        slider.value = boricAcidValue;
+                        slider.addEventListener('input', (ev) => {
+                            boricAcidValue = parseInt(ev.target.value);
+                            updateReactorState();
+                        });
+                    }, 50);
+                }
+                infoPanel.style.opacity = '1';
+            }, 200);
+        }
+
+        // --- 애니메이션 렌더링 루프 ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            // 컨트롤 업데이트
+            controls.update();
+
+            // 입자 흐름 애니메이션
+            // 출력이 높을수록 속도 배수 증가 (1배 ~ 3.5배)
+            const speedMultiplier = 1.0 + (currentPower / 100) * 2.5;
+
+            coolantParticles.forEach(p => {
+                const data = p.userData;
+                const speed = data.baseSpeed * speedMultiplier * (delta * 60);
+
+                if (data.state === 'down') {
+                    // 외벽에서 아래로 이동
+                    p.position.y -= speed;
+                    p.material.color.setHex(0x60a5fa); // 항상 차가운 푸른색
+
+                    // 바닥 도달 시 노심(가운데)로 이동하여 상태 변경
+                    if (p.position.y < -6.5) {
+                        data.state = 'up';
+                        const radius = Math.random() * 1.8;
+                        p.position.x = Math.cos(data.angle) * radius;
+                        p.position.z = Math.sin(data.angle) * radius;
+                    }
+                } else {
+                    // 노심에서 위로 이동
+                    p.position.y += speed;
+
+                    // 노심을 통과하며 출력에 따라 뜨거워지는 시각 효과
+                    if (currentPower > 70) p.material.color.setHex(0xef4444); // Red
+                    else if (currentPower > 30) p.material.color.setHex(0xf59e0b); // Amber
+                    else p.material.color.setHex(0x818cf8); // Indigo
+
+                    // 천장 도달 시 외벽으로 이동하여 상태 변경
+                    if (p.position.y > 6.5) {
+                        data.state = 'down';
+                        const radius = 3.5 + Math.random() * 0.5;
+                        p.position.x = Math.cos(data.angle) * radius;
+                        p.position.z = Math.sin(data.angle) * radius;
+                    }
+                }
+            });
+
+            // 렌더링
+            renderer.render(scene, camera);
+        }
+
+        // 스크립트 로드 완료 후 실행
+        window.onload = () => {
+            initThreeJS();
+            updateReactorState(); // 초기 상태 렌더링
+        };
+
+    </script>
+</body>
+</html>
